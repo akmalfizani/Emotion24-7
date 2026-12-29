@@ -1801,7 +1801,7 @@ html[data-theme="dark"] .reference-item strong { color: var(--terracotta); }
           <p class="muted">Ringkasan penyelidikan mengenai relaksasi, meditasi dan aktiviti mind-body.</p>
         </div>
       </div>
-      <p class="notice warm" style="margin-top:16px">Nota: Rujukan ini menyokong pendekatan umum dan instrumen berkaitan, bukan membuktikan algoritma padanan aktiviti Emotion24-7 telah diuji secara klinikal. Skor tekanan 0–10 ialah penilaian kendiri ringkas, bukan instrumen diagnostik yang disahkan. Tempoh timer dan 365 ayat motivasi ialah ciri reka bentuk produk, bukan protokol yang divalidasi oleh sumber di atas.</p>
+      <p class="notice warm" style="margin-top:16px">Nota: Rujukan ini menyokong pendekatan umum dan instrumen berkaitan, bukan membuktikan algoritma padanan aktiviti Emotion24-7 telah diuji secara klinikal. Skor tekanan 0–10 ialah penilaian kendiri ringkas, bukan instrumen diagnostik yang disahkan. Tempoh timer dan 438 ayat motivasi ialah ciri reka bentuk produk, bukan protokol yang divalidasi oleh sumber di atas.</p>
     </div>
 
     <div class="card soft">
@@ -1862,6 +1862,7 @@ const KEY = 'emotion247_v83';
 const THEME_KEY = 'emotion247_theme_v84';
 const DAY = 86400000;
 const RING_CIRC = 2 * Math.PI * 52;
+let localAudioToken = 0;
 
 /* ---------- Storan Asal (emotion247_v83) ---------- */
 const fresh = () => ({ checks: [], activities: [], who: [], journal: [], feedback: [], motivation: { day: '', used: [], current: null }, version: 84 });
@@ -1903,7 +1904,7 @@ function askConfirm(title, message, confirmText = 'Teruskan', danger = false) {
     btn.textContent = confirmText;
     btn.className = 'btn small ' + (danger ? 'danger' : 'primary');
     $('modalBackdrop').classList.remove('hide');
-    btn.focus();
+    (danger ? $('modalCancel') : btn).focus();
   });
 }
 function closeModal(val) {
@@ -2094,6 +2095,9 @@ function go(id, opts = {}) {
   if (changed && !opts.keepAudio) {
     stopAllAudio({ reason: 'page-change', notify: activeAudioInfo() ? 'Audio dihentikan automatik apabila bertukar halaman.' : '' });
   }
+  if (changed && currentPage === 'checkin' && interval) {
+    stopTimer();
+  }
   currentPage = id;
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === id));
   document.querySelectorAll('#topNav button, #mobileNav button').forEach(b => b.classList.toggle('active', b.dataset.go === id));
@@ -2241,6 +2245,9 @@ function startSynth(trackId, contextTag) {
     return;
   }
   stopSoundPlayback();
+  let isStopped = false;
+  activeTrackId = trackId;
+  activeAudioSourceContext = contextTag;
   const trackGain = ctx.createGain();
   trackGain.gain.setValueAtTime(0.001, ctx.currentTime);
   trackGain.gain.exponentialRampToValueAtTime(1.0, ctx.currentTime + 0.6);
@@ -2291,7 +2298,7 @@ function startSynth(trackId, contextTag) {
   } else if (trackId === 'chimes') {
     const scale = [392.0, 440.0, 523.25, 587.33, 659.25, 783.99];
     const playBell = () => {
-      if (!audioCtx || activeTrackId !== 'chimes') return;
+      if (isStopped || !audioCtx || activeTrackId !== 'chimes') return;
       const now = ctx.currentTime;
       const f = scale[Math.floor(Math.random() * scale.length)];
       const osc = ctx.createOscillator(); osc.type = 'sine'; osc.frequency.value = f;
@@ -2314,6 +2321,7 @@ function startSynth(trackId, contextTag) {
   }
 
   activeSynthStop = () => {
+    isStopped = true;
     if (chimeTimer) clearInterval(chimeTimer);
     try {
       const now = ctx.currentTime;
@@ -2328,8 +2336,6 @@ function startSynth(trackId, contextTag) {
       nodesToStop.forEach(n => { try { n.stop(); } catch {} });
     }
   };
-  activeTrackId = trackId;
-  activeAudioSourceContext = contextTag;
   lastAudioAutoStoppedNote = '';
   const vol = contextTag === 'session' ? $('sessionAudioVol').value : $('checkinAudioVol').value;
   setAudioVolume(vol);
@@ -2337,6 +2343,7 @@ function startSynth(trackId, contextTag) {
 }
 
 function stopSoundPlayback() {
+  localAudioToken++;
   let hadSound = false;
   if (activeSynthStop) {
     activeSynthStop();
@@ -2370,9 +2377,12 @@ function stopAllAudio({ reason = 'manual', notify = '' } = {}) {
     activeVoiceController = null;
     ctrl.stop();
   }
+  const prevCtx = activeAudioSourceContext;
   const hadSound = stopSoundPlayback();
   if ((hadMic || hadSound) && (reason === 'start-activity' || reason === 'submit-checkin')) {
-    lastAudioAutoStoppedNote = 'Audio Check-In dihentikan automatik semasa sesi ini.';
+    lastAudioAutoStoppedNote = prevCtx === 'checkin'
+      ? 'Audio Check-In dihentikan automatik semasa sesi ini.'
+      : 'Audio sebelumnya dihentikan automatik semasa sesi ini.';
   } else if (reason === 'manual') {
     lastAudioAutoStoppedNote = '';
   }
@@ -2458,12 +2468,15 @@ $('localAudioFile').onchange = e => {
   localAudioEl.volume = Number($('sessionAudioVol').value) / 100;
   localAudioTitle = file.name;
   $('localAudioName').textContent = 'Fail dipilih: ' + file.name;
+  const myToken = ++localAudioToken;
   localAudioEl.play().then(() => {
+    if (myToken !== localAudioToken || !localAudioEl || localAudioEl.paused) return;
     activeTrackId = 'local';
     activeAudioSourceContext = 'session';
     lastAudioAutoStoppedNote = '';
     syncAudioUI();
   }).catch(() => {
+    if (myToken !== localAudioToken) return;
     toast('Gagal memainkan fail audio ini. Cuba format MP3 atau WAV.', 'warn');
   });
   e.target.value = '';
@@ -2597,6 +2610,9 @@ $('moods').innerHTML = EMOTIONS.map(([m, emo]) =>
 ).join('');
 
 function updateCheckinSummary() {
+  $('intensityText').textContent = $('intensity').value;
+  $('stressBeforeLabel').textContent = $('stressBefore').value;
+  $('stressBefore').disabled = $('skipStress').checked;
   const emoObj = EMOTIONS.find(x => x[0] === mood);
   $('sumMood').textContent = emoObj ? `${emoObj[1]} ${emoObj[0]}` : 'Belum dipilih';
   $('moodRequiredHint').textContent = mood ? `Dipilih: ${mood}` : 'Wajib dipilih';
@@ -2607,6 +2623,23 @@ function updateCheckinSummary() {
   $('sumNeed').textContent = NEED_LABELS[$('need').value] || $('need').value;
   $('sumAbility').textContent = ABILITY_LABELS[$('ability').value] || $('ability').value;
   $('sumStress').textContent = $('skipStress').checked ? 'Dilangkau' : `${$('stressBefore').value} / 10`;
+}
+
+function resetCheckinForm() {
+  mood = '';
+  document.querySelectorAll('[data-mood]').forEach(x => {
+    x.classList.remove('selected');
+    x.setAttribute('aria-pressed', 'false');
+  });
+  $('intensity').value = 5;
+  $('cause').value = '';
+  $('minutes').value = '5';
+  $('need').value = 'tenang';
+  $('ability').value = 'normal';
+  $('stressBefore').value = 5;
+  $('skipStress').checked = false;
+  $('note').value = '';
+  updateCheckinSummary();
 }
 
 $('moods').onclick = e => {
@@ -2708,6 +2741,7 @@ $('submitCheck').onclick = () => {
   db.checks.push(check);
   if (!save()) { db.checks.pop(); return; }
   lastCheck = check; tried = []; rejected = []; showAllMode = false;
+  resetCheckinForm();
   showCheckinPanel('recommendations');
   showRecommendations();
   render();
@@ -2774,6 +2808,10 @@ $('toggleAllActivities').onclick = () => {
 };
 $('backToCheckinForm').onclick = () => {
   stopAllAudio({ reason: 'manual' });
+  stopTimer();
+  activeSession = null;
+  lastCheck = null; tried = []; rejected = []; showAllMode = false;
+  resetCheckinForm();
   showCheckinPanel('checkinFormWrap');
   window.scrollTo({ top: 0, behavior: 'smooth' });
 };
@@ -2791,7 +2829,7 @@ function startActivity(key) {
   const stopped = stopAllAudio({ reason: 'start-activity' });
   stopTimer();
   activeSession = { a, total: a.min * 60, left: a.min * 60, started: false, completed: false, deadline: 0, interactive: null };
-  if (!tried.includes(key)) tried.push(key);
+  if (lastCheck && !tried.includes(key)) tried.push(key);
 
   if (currentPage !== 'checkin') go('checkin', { keepAudio: true });
   showCheckinPanel('session');
@@ -2937,7 +2975,7 @@ $('timerDone').onclick = async () => {
   stopTimer();
   if (!activeSession.started) {
     const ok = await askConfirm('Tamatkan Sesi?', 'Timer belum dimulakan. Tetap tandakan aktiviti ini sebagai selesai?', 'Ya, Selesai');
-    if (!ok) return;
+    if (!ok || !activeSession) return;
   }
   if (!saveInteractive()) return;
   showCheckinPanel('feedback');
@@ -2981,24 +3019,35 @@ $('saveFeedback').onclick = () => {
 };
 $('tryOther').onclick = () => {
   stopAllAudio({ reason: 'manual' });
+  stopTimer();
   activeSession = null;
   showCheckinPanel('recommendations');
   showRecommendations();
 };
 $('newCheckinFlow').onclick = () => {
   stopAllAudio({ reason: 'manual' });
+  stopTimer();
   activeSession = null;
+  lastCheck = null; tried = []; rejected = []; showAllMode = false;
+  resetCheckinForm();
   showCheckinPanel('checkinFormWrap');
   window.scrollTo({ top: 0, behavior: 'smooth' });
 };
 $('finishFlow').onclick = () => {
   stopAllAudio({ reason: 'manual' });
+  stopTimer();
   activeSession = null;
+  lastCheck = null; tried = []; rejected = []; showAllMode = false;
+  resetCheckinForm();
   showCheckinPanel('checkinFormWrap');
   go('dashboard');
 };
 $('skipRec').onclick = () => {
   stopAllAudio({ reason: 'manual' });
+  stopTimer();
+  activeSession = null;
+  lastCheck = null; tried = []; rejected = []; showAllMode = false;
+  resetCheckinForm();
   showCheckinPanel('checkinFormWrap');
   go('dashboard');
 };
@@ -3183,13 +3232,14 @@ function renderPairedStressSVG(acts) {
       <text x="${pl - 6}" y="${yPos(t) + 4}" text-anchor="end" font-size="10.5" fill="var(--muted)">${t}</text>`).join('')}
     ${data.map((x, i) => {
       const cx = pl + step * i + step / 2;
+      const hasBefore = x.before !== null && x.before !== undefined;
       const bars = [];
-      if (x.before !== null && x.before !== undefined) {
+      if (hasBefore) {
         const yB = yPos(x.before), hB = Math.max(3, pt + ch - yB);
         bars.push(`<rect x="${cx - bw - 1.5}" y="${yB}" width="${bw}" height="${hB}" rx="4" fill="var(--spruce)" opacity="0.88"><title>Sebelum: ${x.before}</title></rect>`);
       }
       const yA = yPos(x.after), hA = Math.max(3, pt + ch - yA);
-      bars.push(`<rect x="${cx + (x.before !== null ? 1.5 : -bw / 2)}" y="${yA}" width="${bw}" height="${hA}" rx="4" fill="var(--terracotta)" opacity="0.88"><title>Selepas: ${x.after}</title></rect>`);
+      bars.push(`<rect x="${cx + (hasBefore ? 1.5 : -bw / 2)}" y="${yA}" width="${bw}" height="${hA}" rx="4" fill="var(--terracotta)" opacity="0.88"><title>Selepas: ${x.after}</title></rect>`);
       return `<g>${bars.join('')}
         <text x="${cx}" y="${H - 12}" text-anchor="middle" font-size="9" fill="var(--muted)">${safe(shortDate(x.at))}</text>
       </g>`;
@@ -3313,18 +3363,58 @@ function download(name, content, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 $('exportJson').onclick = () => {
-  download('Emotion24-7_V8_3_sandaran.json', JSON.stringify(db, null, 2), 'application/json');
+  download('Emotion24-7_V8_4_sandaran.json', JSON.stringify(db, null, 2), 'application/json');
   toast('Sandaran JSON dimuat turun.', 'ok');
 };
 $('exportCsv').onclick = () => {
-  const rows = [['Jenis', 'Tarikh', 'Butiran', 'Nilai', 'Maklum Balas']];
-  for (const x of db.checks) rows.push(['Check-In', new Date(x.at).toISOString(), x.mood, x.intensity, x.note]);
-  for (const x of db.activities) rows.push(['Aktiviti', new Date(x.at).toISOString(), x.name, `${x.before ?? ''} → ${x.after}`, x.feedback]);
-  for (const x of db.who) rows.push(['WHO-5', new Date(x.at).toISOString(), 'WHO-5', x.score, '']);
-  for (const x of db.journal) rows.push(['Jurnal', new Date(x.at).toISOString(), x.text, '', '']);
-  const csv = '\ufeff' + rows.map(r => r.map(v => '"' + String(v ?? '').replaceAll('"', '""') + '"').join(',')).join('\r\n');
+  const csvSafe = v => {
+    if (typeof v === 'number') return `"${v}"`;
+    const s = String(v ?? '');
+    const clean = /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+    return '"' + clean.replaceAll('"', '""') + '"';
+  };
+  const rows = [[
+    'Jenis', 'Tarikh', 'Emosi / Aktiviti', 'Intensiti / Skor',
+    'Punca', 'Masa (min)', 'Keperluan', 'Pergerakan',
+    'Tekanan Sebelum', 'Tekanan Selepas', 'Maklum Balas', 'Nota / Kandungan'
+  ]];
+  for (const x of db.checks) {
+    rows.push([
+      'Check-In', new Date(x.at).toISOString(), x.mood, x.intensity,
+      x.cause || '', x.minutes ?? '', NEED_LABELS[x.need] || x.need || '',
+      ABILITY_LABELS[x.ability] || x.ability || '', x.stressBefore ?? '',
+      '', '', x.note || ''
+    ]);
+  }
+  for (const x of db.activities) {
+    rows.push([
+      'Aktiviti', new Date(x.at).toISOString(), x.name, '',
+      '', x.durationSeconds ? Math.round((x.durationSeconds / 60) * 10) / 10 : '',
+      '', '', x.before ?? '', x.after ?? '',
+      FB_LABEL[x.feedback] || x.feedback || '', ''
+    ]);
+  }
+  for (const x of db.who) {
+    rows.push([
+      'WHO-5', new Date(x.at).toISOString(), 'WHO-5', x.score,
+      '', '', '', '', '', '', '', Array.isArray(x.answers) ? x.answers.join(';') : ''
+    ]);
+  }
+  for (const x of db.journal) {
+    rows.push([
+      'Jurnal', new Date(x.at).toISOString(), 'Catatan Jurnal', '',
+      '', '', '', '', '', '', '', x.text || ''
+    ]);
+  }
+  for (const f of (db.feedback || [])) {
+    rows.push([
+      'Maklum Balas', new Date(f.at).toISOString(), 'Website', '',
+      '', '', '', '', '', '', '', f.text || ''
+    ]);
+  }
+  const csv = '\ufeff' + rows.map(r => r.map(csvSafe).join(',')).join('\r\n');
   download('Emotion24-7_V8_4_data.csv', csv, 'text/csv;charset=utf-8');
-  toast('Fail CSV dimuat turun.', 'ok');
+  toast('Fail CSV lengkap dimuat turun.', 'ok');
 };
 $('printReport').onclick = () => { go('analytics'); setTimeout(() => window.print(), 180); };
 $('importJson').onchange = async e => {
@@ -3332,14 +3422,23 @@ $('importJson').onchange = async e => {
   if (!file) return;
   try {
     const parsed = JSON.parse(await file.text());
-    if (!Array.isArray(parsed.checks) || !Array.isArray(parsed.who) || !Array.isArray(parsed.activities) || !Array.isArray(parsed.journal)) {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Array.isArray(parsed.checks) || !Array.isArray(parsed.who) || !Array.isArray(parsed.activities) || !Array.isArray(parsed.journal)) {
       throw Error('Format sandaran tidak sah');
     }
     const ok = await askConfirm('Import Sandaran?', 'Import akan menggantikan semua data pada browser ini. Teruskan?', 'Ya, Import');
     if (!ok) return;
     const old = db;
-    db = { ...fresh(), ...parsed };
+    db = {
+      ...fresh(),
+      ...parsed,
+      feedback: Array.isArray(parsed.feedback) ? parsed.feedback : [],
+      motivation: (parsed.motivation && typeof parsed.motivation === 'object' && !Array.isArray(parsed.motivation)) ? parsed.motivation : fresh().motivation
+    };
     if (!save()) { db = old; return; }
+    stopTimer();
+    activeSession = null;
+    lastCheck = null; tried = []; rejected = []; showAllMode = false;
+    resetJournalForm();
     render();
     toast('Sandaran berjaya diimport.', 'ok');
   } catch (err) {
@@ -3349,12 +3448,16 @@ $('importJson').onchange = async e => {
   }
 };
 $('deleteData').onclick = async () => {
-  const ok = await askConfirm('Padam Semua Data?', 'Padam semua data V8.3 daripada browser ini? Sila eksport sandaran dahulu jika perlu.', 'Padam Semua', true);
+  const ok = await askConfirm('Padam Semua Data?', 'Padam semua data Emotion24-7 (storan emotion247_v83) daripada browser ini? Sila eksport sandaran dahulu jika perlu.', 'Padam Semua', true);
   if (!ok) return;
   stopAllAudio({ reason: 'manual' });
+  stopTimer();
+  activeSession = null;
   db = fresh();
   save();
-  lastCheck = null; tried = []; rejected = [];
+  lastCheck = null; tried = []; rejected = []; showAllMode = false;
+  resetCheckinForm();
+  resetJournalForm();
   render();
   toast('Data dipadam. Data versi lama (jika ada) tidak disentuh.', 'ok', 3600);
 };
